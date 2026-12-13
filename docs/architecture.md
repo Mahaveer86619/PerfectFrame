@@ -60,10 +60,13 @@ over ~10 seconds, so drift is tolerable and no magnetometer is required.
 This is where the real engineering time goes. See `roadmap.md` for the risk
 write-up.
 
-- **Android** delivers YUV420 in three planes with per-device strides and row
-  padding. Build the `InputImage` from planes with explicit `bytesPerRow`, and
-  carry `InputImageRotation` derived from the sensor orientation plus the current
-  device orientation.
+- **Android** can deliver NV21 as a single packed plane if the camera is opened
+  with `ImageFormatGroup.nv21`, and ML Kit consumes that directly. The PoC
+  confirmed this works, so the three-plane stride and row-padding maths this
+  section originally called for is avoidable on the main path. Keep a
+  YUV420-to-NV21 converter as a fallback for devices that ignore the requested
+  format. Carry `InputImageRotation` derived from the sensor orientation and the
+  current device orientation either way.
 - **iOS** delivers a single BGRA8888 plane. Straightforward.
 - **Front camera** output is mirrored. Every coordinate the rules produce must be
   un-mirrored before it is compared against the preview, or "pan left" comes out

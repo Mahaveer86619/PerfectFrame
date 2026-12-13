@@ -22,9 +22,15 @@ Read `concept` → `features` → `logic` for what the app does, `architecture` 
 
 ## Status
 
-Design stage. No code yet. The [PoC](poc.md) is the next step — it targets the
-three open unknowns, chiefly whether detections can be mapped into preview space
-correctly across real Android devices.
+The [PoC](poc.md) is built and lives in [`../poc/`](../poc). It analyses clean,
+passes its test suite and produces a release APK. What remains is the part only a
+physical device can answer: the Q1/Q2/Q3 measurements, per the protocol in
+[`../poc/README.md`](../poc/README.md). Results go in `poc-findings.md`.
+
+Three things found while building contradicted this design and have been
+corrected in place: the horizon tip direction ([logic](logic.md) §3.1), the
+absence of a person class in ML Kit's base detector ([logic](logic.md) §2), and
+the scene-change trigger ([logic](logic.md) §5).
 
 ## Conventions
 

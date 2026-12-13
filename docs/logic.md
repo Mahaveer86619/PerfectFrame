@@ -53,12 +53,25 @@ For each candidate (detected object, or face promoted to a candidate):
 ```
 areaScore    = saturate(area / 0.25)          // bigger is better, saturating at 25% of frame
 centreScore  = 1 - (dist(centroid, frameCentre) / halfDiagonal)
-classPrior   = {person: 1.0, cat/dog: 0.9, food: 0.7, vehicle: 0.5, other: 0.35}
+classPrior   = {food: 0.70, plant: 0.60, home good: 0.50,
+                fashion good: 0.50, place: 0.40, unknown: 0.35}
 faceBonus    = 0.25 if a face box is contained in this bbox else 0
 sticky       = 0.30 if IoU(bbox, previousSubject.bbox) > 0.4 else 0
 
 total = 0.30*areaScore + 0.25*centreScore + 0.25*classPrior + faceBonus + sticky
 ```
+
+**There is no person or animal class.** An earlier draft of this table assumed
+priors like `person: 1.0, cat/dog: 0.9`; ML Kit's *base* object detector does
+not produce them. It classifies into exactly five coarse categories — food,
+plant, home good, fashion good, place — plus unknown. The priors above are the
+real ones, and they only break ties between scenery.
+
+The person signal therefore comes entirely from `faceBonus`, and "is this a
+person" is defined downstream as "does this subject contain a face". That is
+what rules like edge clipping key off when they decide whether clipping is a
+mistake or an intentional crop. Getting a true person class would mean shipping
+a custom model, which is a Phase 4 decision, not a PoC one.
 
 Highest total wins. `confidence` for the winner is
 `detectorConfidence × saturate((total - runnerUpTotal) / 0.15)` — a subject that
@@ -98,10 +111,17 @@ Each returns `RuleVerdict(severity, confidence, tip, fix)` or abstains.
 if |pitch| > 60°: abstain           // roll is gimbal-locked shooting up or down
 dead zone: |roll| < 1° → severity 0
 severity = sstep(1°, 10°, |roll|)
-tip = "Tilt left N°" if roll > 0 else "Tilt right N°"
+tip = "Tilt right N°" if roll > 0 else "Tilt left N°"
 ```
 
 Confidence 1.0 always. This rule is never wrong, which is why it ships first.
+
+The tip direction follows from the sign convention. With `roll = atan2(ax, ay)`
+over an accelerometer that reads the specific force (upright portrait gives
+`(0, +g, 0)`), positive roll is a counter-clockwise rotation, which puts the
+**top of the phone to the left**. The correction is therefore clockwise — "tilt
+right". Getting this backwards is easy and invisible in a simulator, so the PoC
+surfaces raw roll in its HUD to be checked against a spirit level.
 
 ### 3.2 Rule of thirds
 
@@ -320,9 +340,16 @@ places. The `postSatisfyGap` stops the app from chaining tips back to back,
 which reads as nagging even when every individual tip is correct.
 
 **Scene change flush:** if the subject IoU against the previous frame drops below
-0.1 for 3 consecutive frames, or `relativeYaw` moves more than 25° in under a
-second, clear all hysteresis state. A tip computed for a scene you've turned away
-from is always wrong.
+0.1 on a single frame, or `relativeYaw` moves more than 25° in under a second,
+clear all hysteresis state. A tip computed for a scene you've turned away from is
+always wrong.
+
+An earlier draft required 3 *consecutive* low-overlap frames. That never fires:
+after a clean jump the box is stable again from the very next frame, so the
+counter resets — it detects a flickering subject, not a changed scene. One frame
+is the right trigger, and false positives are cheap, because flushing only costs
+the entry window's worth of silence. The sticky term in subject selection (§2)
+already suppresses spurious jumps upstream.
 
 ---
 

@@ -1,0 +1,145 @@
+name: PoC release
+
+# Publishes installable Android APKs. Push a tag like `poc-v0.1.0`, or run this
+# workflow manually to get a build from the current branch.
+on:
+  push:
+    tags: ['poc-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create (e.g. poc-v0.1.0-dev)'
+        required: true
+        default: 'poc-v0.0.0-dev'
+      prerelease:
+        description: 'Mark as a pre-release'
+        type: boolean
+        default: true
+
+env:
+  FLUTTER_VERSION: '3.47.7'
+  JAVA_VERSION: '21'
+
+jobs:
+  build:
+    name: Build Android APKs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=${{ inputs.prerelease }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Optional. Without these secrets the APK is debug-signed, which installs
+      # fine but cannot upgrade a build signed by a different runner's key.
+      - name: Configure signing
+        id: signing
+        working-directory: poc/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No keystore secret set; falling back to debug signing."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+          cat > key.properties <<EOF
+          storeFile=release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        working-directory: poc
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: poc
+        run: flutter analyze --fatal-infos
+
+      - name: Test
+        working-directory: poc
+        run: flutter test
+
+      - name: Build universal APK
+        working-directory: poc
+        run: flutter build apk --release
+
+      - name: Build per-ABI APKs
+        working-directory: poc
+        run: flutter build apk --release --split-per-abi
+
+      - name: Stage artifacts
+        id: stage
+        run: |
+          mkdir -p dist
+          TAG="${{ steps.meta.outputs.tag }}"
+          cp poc/build/app/outputs/flutter-apk/app-release.apk \
+             "dist/PerfectFrame-PoC-${TAG}-universal.apk"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            src="poc/build/app/outputs/flutter-apk/app-${abi}-release.apk"
+            [ -f "$src" ] && cp "$src" "dist/PerfectFrame-PoC-${TAG}-${abi}.apk"
+          done
+          ls -la dist
+          {
+            echo 'sizes<<EOF'
+            cd dist && du -h *.apk | sed 's/^/  /'
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perfectframe-poc-apks
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: PerfectFrame PoC ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          files: dist/*.apk
+          body: |
+            Proof-of-concept build. Android only.
+
+            **Install the `arm64-v8a` APK** unless your phone is older or you are
+            unsure, in which case use `universal`.
+
+            Signed with a release key: ${{ steps.signing.outputs.signed }}
+            ${{ steps.signing.outputs.signed == 'false' && '> Debug-signed. If you see "App not installed", uninstall the previous build first.' || '' }}
+
+            Artifacts:
+            ```
+            ${{ steps.stage.outputs.sizes }}
+            ```
+
+            What this build is for, and the criteria it has to meet, are in
+            [`docs/poc.md`](https://github.com/${{ github.repository }}/blob/main/docs/poc.md).
