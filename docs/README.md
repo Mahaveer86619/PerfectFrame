@@ -14,6 +14,7 @@ when the frame is actually good.
 | [logic.md](logic.md) | The algorithms: subject selection, rule math, scoring, hysteresis, scout |
 | [architecture.md](architecture.md) | Frame pipeline, isolates, sensor fusion, state management, packages |
 | [poc.md](poc.md) | The three unknowns the PoC must answer, its scope and success criteria |
+| [poc-findings.md](poc-findings.md) | Measured results against those criteria |
 | [roadmap.md](roadmap.md) | Phased build order, known hard parts, stretch ideas |
 
 Read `concept` → `features` → `logic` for what the app does, `architecture` →
