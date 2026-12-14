@@ -55,6 +55,18 @@ android {
 
     buildTypes {
         release {
+            // AGP 9 minifies release builds by default, and R8 breaks ML Kit:
+            // its components are found reflectively through manifest-declared
+            // registrars, so stripping them leaves MlKitContext uninitialised
+            // and every detector call fails in a way that looks like an app
+            // bug. See proguard-rules.pro for the keep rules needed to turn
+            // this back on; for a PoC, not minifying at all is the safer trade.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // A CI debug keystore is regenerated per runner, so consecutive
             // builds would be signed by different keys and refuse to install
             // over one another. A real key makes PoC builds upgradeable.

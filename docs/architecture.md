@@ -60,13 +60,22 @@ over ~10 seconds, so drift is tolerable and no magnetometer is required.
 This is where the real engineering time goes. See `roadmap.md` for the risk
 write-up.
 
-- **Android** can deliver NV21 as a single packed plane if the camera is opened
-  with `ImageFormatGroup.nv21`, and ML Kit consumes that directly. The PoC
-  confirmed this works, so the three-plane stride and row-padding maths this
-  section originally called for is avoidable on the main path. Keep a
-  YUV420-to-NV21 converter as a fallback for devices that ignore the requested
-  format. Carry `InputImageRotation` derived from the sensor orientation and the
-  current device orientation either way.
+- **Android** can deliver NV21 as a single packed plane via
+  `ImageFormatGroup.nv21`, which ML Kit consumes directly — but **do not rely on
+  it**. An earlier draft of this section claimed NV21 removed the stride problem
+  entirely. On-device testing disproved that: an Infinix X6731 returns a
+  541392-byte buffer for a 720x480 frame where NV21 needs 518400, with
+  `bytesPerRow` still reported as 720. The rows are padded and the single plane
+  carries no stride to correct with, so the image is silently sheared.
+  Confusingly the same device is byte-exact at 1280x720, so the fault is
+  resolution-dependent and easy to miss.
+- **Prefer the three-plane YUV420 path**, which reports per-plane `bytesPerRow`
+  and `bytesPerPixel` and can therefore be packed into NV21 correctly. The PoC
+  measured it byte-exact where the direct NV21 path was not. Treat a
+  single-plane buffer whose length disagrees with `w * h * 3 / 2` as unusable
+  and switch formats rather than feeding it to a detector.
+- Carry `InputImageRotation` derived from the sensor orientation and the current
+  device orientation on either path.
 - **iOS** delivers a single BGRA8888 plane. Straightforward.
 - **Front camera** output is mirrored. Every coordinate the rules produce must be
   un-mirrored before it is compared against the preview, or "pan left" comes out
@@ -76,6 +85,25 @@ Put all of this behind one `InputImageAdapter` with a per-platform
 implementation, and write the coordinate transform (sensor space → preview space)
 once, in one place, with tests. Every bug in this layer looks like a bug in the
 rules.
+
+## Release builds and ML Kit
+
+**ML Kit cannot survive R8 minification without keep rules.** Its components are
+registered through manifest-declared `ComponentRegistrar` classes and resolved
+reflectively, so R8 strips and renames them, `MlKitContext` never initialises,
+and every call fails in a way that looks like an application bug:
+`InputImage` construction throws a `NullPointerException` from inside
+`mlkit_vision_common`, and any plugin that touches `RemoteModelManager` at
+attach time throws, surfacing to Dart as `MissingPluginException`.
+
+AGP 9 minifies release builds by default and the Flutter template does not set
+`isMinifyEnabled`, so this is the default state of a new project. Nothing in the
+build output warns about it; the only clue is that stack traces carry obfuscated
+class names and a `mapping.txt` appears under `build/app/outputs/mapping`.
+
+Either disable minification or ship the keep rules in
+`poc/android/app/proguard-rules.pro`. Debug builds are unaffected, which is what
+makes this specific to release and easy to ship broken.
 
 ## Degradation
 

@@ -129,11 +129,20 @@ camera, Flutter or wall-clock dependency, so frame sequences replay in tests.
 
 ## Notes from building it
 
-- **NV21 avoids the YUV plane problem.** Requesting
-  `ImageFormatGroup.nv21` yields a single packed plane that ML Kit consumes
-  directly, so the per-device stride and padding maths the design doc worried
-  about never happens. A YUV420 fallback converter is kept for devices that
-  ignore the request.
+- **NV21 does not avoid the YUV plane problem.** This note previously claimed it
+  did. On-device testing disproved it: an Infinix X6731 returns 541392 bytes for
+  a 720x480 frame needing 518400, while still reporting `bytesPerRow=720`. The
+  rows are padded, a single plane carries no stride to correct with, and the
+  image is silently sheared — visible in the ML input view. The same device is
+  byte-exact at 1280x720, so the fault is resolution-dependent and easy to miss.
+  The three-plane YUV420 path reports its strides and measured byte-exact, so
+  the app now switches to it automatically on a length mismatch.
+- **ML Kit cannot survive R8 minification.** AGP 9 minifies release builds by
+  default and the Flutter template does not set `isMinifyEnabled`. R8 strips
+  ML Kit's reflectively-resolved component registrars, so every detector call
+  fails in release while working fine in debug, with no build warning.
+  Minification is disabled here; `android/app/proguard-rules.pro` holds the keep
+  rules for turning it back on.
 - **Mirroring is measured, not assumed.** Whether `CameraPreview` mirrors the
   front camera varies by plugin backend, and guessing wrong silently reverses
   every selfie tip, so it is a runtime toggle.

@@ -49,11 +49,19 @@ class _CameraScreenState extends State<CameraScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
-      _session.handleAppPaused();
-    } else if (state == AppLifecycleState.resumed) {
-      _session.handleAppResumed();
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        _session.handleAppPaused();
+      case AppLifecycleState.resumed:
+        _session.handleAppResumed();
+      case AppLifecycleState.inactive:
+        // Android reports inactive for transient overlays — the screenshot
+        // animation, the notification shade, the volume panel. Releasing the
+        // camera here blanks the preview for a second every single time, which
+        // is exactly what made the app unscreenshotable.
+        break;
     }
   }
 

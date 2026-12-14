@@ -1,7 +1,7 @@
 import 'package:camera/camera.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 
-const String kPocBuild = 'poc-v0.2.0';
+const String kPocBuild = 'poc-v0.3.0';
 
 /// Header block written at the top of every diagnostic log, so a shared file
 /// is self-describing without having to ask what it came from.

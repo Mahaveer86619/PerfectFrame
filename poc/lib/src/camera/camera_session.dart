@@ -87,6 +87,8 @@ class CameraSession extends ChangeNotifier {
 
   bool? _mirrorOverride;
   bool _capturing = false;
+  bool _releasedForBackground = false;
+  bool _autoSwitchedFormat = false;
   String? _lastSaveMessage;
 
   CameraController? get controller => _controller;
@@ -245,6 +247,26 @@ class CameraSession extends ChangeNotifier {
       _lastTransform = transform;
 
       final adapted = _adapter.build(image, rotation);
+
+      // A single-plane NV21 buffer carries no stride we can correct for, so a
+      // length that disagrees with the frame geometry means the rows are padded
+      // and the image is sheared. Measured on an Infinix X6731: padded at
+      // 720x480, exact at 1280x720. The three-plane path reports its strides,
+      // so converting is the only way to be sure.
+      if (!adapted.lengthMatches &&
+          adapted.sourceFormat == 'nv21' &&
+          !_autoSwitchedFormat) {
+        _autoSwitchedFormat = true;
+        log.event(
+          'FORMAT',
+          'NV21 is ${adapted.bytesLength} bytes but '
+              '${image.width}x${image.height} needs ${adapted.bytesExpected}; '
+              'rows are padded. Switching to YUV420 conversion.',
+        );
+        unawaited(setFormat(AnalysisFormat.yuv420));
+        return;
+      }
+
       final input = InputDiagnostics(
         label: adapted.label,
         bytesLength: adapted.bytesLength,
@@ -436,9 +458,12 @@ class CameraSession extends ChangeNotifier {
     await _openCamera();
   }
 
-  Future<void> setFormat(AnalysisFormat format) async {
+  Future<void> setFormat(AnalysisFormat format, {bool manual = true}) async {
     if (format == _format) return;
     _format = format;
+    // A deliberate choice overrides the automatic one, so the user can still
+    // select NV21 to compare even after it was switched away from.
+    if (manual) _autoSwitchedFormat = true;
     log.event('STATE', 'format switched to ${format.name}');
     await _openCamera();
   }
@@ -519,14 +544,20 @@ class CameraSession extends ChangeNotifier {
   }
 
   Future<void> handleAppPaused() async {
-    log.event('LIFECYCLE', 'paused');
+    if (_releasedForBackground) return;
+    _releasedForBackground = true;
+    log.event('LIFECYCLE', 'paused, releasing camera');
     await log.flush();
     await _disposeController();
     notifyListeners();
   }
 
   Future<void> handleAppResumed() async {
-    log.event('LIFECYCLE', 'resumed');
+    // Resume fires for transient overlays too. Reopening a camera that was
+    // never released costs a second of black preview for nothing.
+    if (!_releasedForBackground) return;
+    _releasedForBackground = false;
+    log.event('LIFECYCLE', 'resumed, reopening camera');
     try {
       if (_cameras.isEmpty) {
         await initialise();
