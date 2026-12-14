@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../camera/camera_session.dart';
 import '../coach/coach_engine.dart';
 import 'debug_hud.dart';
+import 'input_preview_panel.dart';
 import 'overlay_painter.dart';
 import 'score_ring.dart';
 import 'tip_card.dart';
@@ -233,8 +234,34 @@ class _CameraScreenState extends State<CameraScreen>
           Positioned(
             top: 8,
             left: 8,
-            width: 258,
+            width: 272,
             child: DebugHud(session: _session),
+          ),
+        if (_session.showInputPreview)
+          Positioned(
+            right: 8,
+            bottom: 150,
+            child: InputPreviewPanel(session: _session),
+          ),
+        if (_session.log.isEnabled)
+          Positioned(
+            top: 8,
+            right: 64,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.75),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'REC',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
           ),
         Positioned(
           left: 0,

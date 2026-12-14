@@ -43,6 +43,51 @@ objects / faces   detection counts and the chosen subject
 <rule> sev conf pri  per-rule severity, confidence and priority
 ```
 
+## Diagnostic log
+
+Settings (slider icon) → **Write diagnostic log**. A red `REC` badge appears
+while recording. **Share log** sends the files anywhere.
+
+Logs are written to `Android/data/com.mahaveer.perfectframe_poc/files/logs/`,
+buffered and flushed on a timer so the log never becomes part of the latency it
+is measuring.
+
+Each file opens with a self-describing header — build, device, Android version,
+ABIs, and every camera with its sensor orientation — then one line per analysed
+frame:
+
+```
+17:06:12.345 FRAME id=142 rot=90 mir=0 fmt=nv21 x1 size=720x480
+  bytes=518400/518400 bpr=720 luma=mean=98.3 sd=41.2 min=4 max=255
+  obj=4.2ms(0) face=7.1ms(0) subj=none roll=-1.4 pit=-13.7 score=0 tip=-
+```
+
+`bytes` flags `[MISMATCH]` when the buffer is not the `w × h × 3/2` NV21
+requires. `luma` flags `[BLANK]` when the frame has near-zero variance, which no
+photograph of anything has. Detector failures are logged in full with stack
+traces.
+
+## Telling a broken input from a broken detector
+
+Four things in this build exist only to split that question:
+
+| Signal | Means |
+| --- | --- |
+| `object`/`face` under 1 ms, marked `DID NOT RUN?` | the detector returned without inferring |
+| `FAILED` on a detector line | it threw; the exception text is below it |
+| `bytes … MISMATCH` | the camera did not deliver the format it claims |
+| `luma … BLANK` | the buffer is not an image of anything |
+
+**ML input view** (settings, or the eye button) renders the exact buffer handed
+to ML Kit. If it shows the room, the pixel data is sound and the fault is
+downstream; if it is noise, stripes, skew or a flat colour, the format or stride
+handling is wrong. The invert-colours button next to it switches to luma only —
+if the grey version looks right but the colour one does not, the chroma layout
+is the problem rather than the whole buffer.
+
+**Analysis format** switches between NV21 direct and YUV420 run through the
+fallback converter. If one works and the other does not, that is the answer.
+
 ## Test protocol
 
 **Q1 — coordinate mapping.** Put a sheet of paper with a marked centre on a

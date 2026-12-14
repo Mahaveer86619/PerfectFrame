@@ -46,6 +46,78 @@ class _TuningSheetState extends State<TuningSheet> {
                 ],
               ),
               const SizedBox(height: 4),
+
+              _sectionTitle('Diagnostics'),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('Write diagnostic log'),
+                subtitle: Text(
+                  session.log.isEnabled
+                      ? 'Recording — ${session.log.lineCount} lines\n'
+                            '${session.log.path ?? ''}'
+                      : session.log.lastError != null
+                      ? 'Last attempt failed: ${session.log.lastError}'
+                      : 'Timestamped per-frame log you can share',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                isThreeLine: session.log.isEnabled,
+                value: session.log.isEnabled,
+                onChanged: (_) async {
+                  await session.toggleLogging();
+                  if (mounted) setState(() {});
+                },
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: _share,
+                      icon: const Icon(Icons.ios_share, size: 18),
+                      label: const Text('Share log'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => setState(session.toggleInputPreview),
+                      icon: Icon(
+                        session.showInputPreview
+                            ? Icons.visibility
+                            : Icons.visibility_off,
+                        size: 18,
+                      ),
+                      label: const Text('ML input view'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Analysis format',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 4),
+              SegmentedButton<AnalysisFormat>(
+                segments: AnalysisFormat.values
+                    .map(
+                      (f) => ButtonSegment<AnalysisFormat>(
+                        value: f,
+                        label: Text(
+                          f.label,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                selected: {session.format},
+                onSelectionChanged: (selection) async {
+                  await session.setFormat(selection.first);
+                  if (mounted) setState(() {});
+                },
+              ),
+              const Divider(height: 24),
+
+              _sectionTitle('Coordinates'),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 dense: true,
@@ -75,7 +147,9 @@ class _TuningSheetState extends State<TuningSheet> {
                 value: session.showThirdsGrid,
                 onChanged: (_) => setState(session.toggleThirdsGrid),
               ),
-              const Divider(),
+              const Divider(height: 24),
+
+              _sectionTitle('Hysteresis'),
               _slider(
                 'Target analysis fps',
                 tuning.targetAnalysisFps.toDouble(),
@@ -160,6 +234,27 @@ class _TuningSheetState extends State<TuningSheet> {
       ),
     );
   }
+
+  Future<void> _share() async {
+    final message = await widget.session.shareLog();
+    if (!mounted || message == null) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _sectionTitle(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 2),
+    child: Text(
+      text.toUpperCase(),
+      style: const TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.8,
+        color: Color(0xFF9CA3AF),
+      ),
+    ),
+  );
 
   Widget _slider(
     String label,

@@ -5,11 +5,20 @@ import '../camera/coordinate_transform.dart';
 import 'models.dart';
 import 'subject_selector.dart';
 
+class _DetectorRun<T> {
+  _DetectorRun(this.results, this.millis, this.error);
+  final List<T> results;
+  final double millis;
+  final String? error;
+}
+
 /// Runs the ML Kit detectors over one frame and maps their output into
 /// normalised preview space.
 ///
-/// Both detectors execute on their own native threads, so issuing them together
-/// costs roughly the slower of the two rather than their sum.
+/// The detectors run sequentially and are timed and caught independently. A
+/// failure in one no longer hides the other, and a detector that returns
+/// instantly is distinguishable from one that ran and found nothing — which a
+/// combined `Future.wait` could not tell apart.
 class FrameAnalyzer {
   FrameAnalyzer()
     : _objectDetector = ObjectDetector(
@@ -41,18 +50,16 @@ class FrameAnalyzer {
     required InputImage image,
     required CoordinateTransform transform,
     required Duration timestamp,
+    required InputDiagnostics input,
   }) async {
     final started = DateTime.now();
 
-    final results = await Future.wait([
-      _objectDetector.processImage(image),
-      _faceDetector.processImage(image),
-    ]);
+    final objectRun = await _run<DetectedObject>(
+      () => _objectDetector.processImage(image),
+    );
+    final faceRun = await _run<Face>(() => _faceDetector.processImage(image));
 
-    final detectedObjects = results[0] as List<DetectedObject>;
-    final detectedFaces = results[1] as List<Face>;
-
-    final objects = detectedObjects
+    final objects = objectRun.results
         .map(
           (o) => DetectionInfo(
             bbox: transform.mapRect(o.boundingBox),
@@ -62,7 +69,7 @@ class FrameAnalyzer {
         )
         .toList(growable: false);
 
-    final faces = detectedFaces
+    final faces = faceRun.results
         .map((f) => _mapFace(f, transform))
         .toList(growable: false);
 
@@ -75,7 +82,32 @@ class FrameAnalyzer {
       faces: faces,
       subject: subject,
       analysisDuration: DateTime.now().difference(started),
+      diagnostics: AnalysisDiagnostics(
+        input: input,
+        objectMs: objectRun.millis,
+        faceMs: faceRun.millis,
+        objectError: objectRun.error,
+        faceError: faceRun.error,
+      ),
     );
+  }
+
+  Future<_DetectorRun<T>> _run<T>(Future<List<T>> Function() detect) async {
+    final started = DateTime.now();
+    try {
+      final results = await detect();
+      return _DetectorRun<T>(
+        results,
+        DateTime.now().difference(started).inMicroseconds / 1000.0,
+        null,
+      );
+    } catch (e) {
+      return _DetectorRun<T>(
+        const [],
+        DateTime.now().difference(started).inMicroseconds / 1000.0,
+        '$e',
+      );
+    }
   }
 
   FaceInfo _mapFace(Face face, CoordinateTransform transform) {

@@ -4,66 +4,131 @@ import 'dart:ui' show Size;
 import 'package:camera/camera.dart';
 import 'package:google_mlkit_commons/google_mlkit_commons.dart';
 
+/// The result of preparing a camera frame for ML Kit, with enough detail to
+/// tell a format problem apart from a detector problem.
+class AdaptedImage {
+  const AdaptedImage({
+    required this.image,
+    required this.bytesLength,
+    required this.bytesExpected,
+    required this.sourceFormat,
+    required this.converted,
+    required this.planeCount,
+    required this.bytesPerRow,
+  });
+
+  final InputImage image;
+  final int bytesLength;
+
+  /// What an NV21 buffer of this size must be: `w * h * 3 / 2`.
+  final int bytesExpected;
+  final String sourceFormat;
+  final bool converted;
+  final int planeCount;
+  final int bytesPerRow;
+
+  bool get lengthMatches => bytesLength == bytesExpected;
+
+  String get label =>
+      '$sourceFormat x$planeCount'
+      '${converted ? '->nv21' : ''}';
+}
+
+class AdapterFailure implements Exception {
+  AdapterFailure(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 /// Builds the ML Kit input for a camera frame.
 ///
-/// Requesting [ImageFormatGroup.nv21] from the camera plugin gives a single
-/// packed plane that ML Kit consumes directly, which avoids reassembling three
-/// YUV planes with per-device row strides. [_yuv420ToNv21] is the fallback for
-/// devices that ignore the requested format.
+/// Requesting [ImageFormatGroup.nv21] gives a single packed plane that ML Kit
+/// consumes directly, avoiding per-device YUV row strides. [_yuv420ToNv21] is
+/// the fallback, and can also be forced at runtime to test whether a device's
+/// NV21 output is actually what it claims.
 class InputImageAdapter {
   const InputImageAdapter();
 
-  InputImage? build(CameraImage image, int rotationDegrees) {
+  AdaptedImage build(CameraImage image, int rotationDegrees) {
     final rotation = InputImageRotationValue.fromRawValue(rotationDegrees);
-    if (rotation == null) return null;
+    if (rotation == null) {
+      throw AdapterFailure('unsupported rotation $rotationDegrees');
+    }
 
     final size = Size(image.width.toDouble(), image.height.toDouble());
+    final expected = image.width * image.height * 3 ~/ 2;
+    final group = image.format.group;
 
-    if (image.format.group == ImageFormatGroup.nv21 &&
-        image.planes.length == 1) {
+    if (group == ImageFormatGroup.nv21 && image.planes.length == 1) {
       final plane = image.planes.first;
-      return InputImage.fromBytes(
-        bytes: plane.bytes,
-        metadata: InputImageMetadata(
-          size: size,
-          rotation: rotation,
-          format: InputImageFormat.nv21,
-          bytesPerRow: plane.bytesPerRow,
+      return AdaptedImage(
+        image: InputImage.fromBytes(
+          bytes: plane.bytes,
+          metadata: InputImageMetadata(
+            size: size,
+            rotation: rotation,
+            format: InputImageFormat.nv21,
+            bytesPerRow: plane.bytesPerRow,
+          ),
         ),
+        bytesLength: plane.bytes.length,
+        bytesExpected: expected,
+        sourceFormat: 'nv21',
+        converted: false,
+        planeCount: image.planes.length,
+        bytesPerRow: plane.bytesPerRow,
       );
     }
 
-    if (image.format.group == ImageFormatGroup.yuv420 &&
-        image.planes.length >= 3) {
-      return InputImage.fromBytes(
-        bytes: _yuv420ToNv21(image),
-        metadata: InputImageMetadata(
-          size: size,
-          rotation: rotation,
-          format: InputImageFormat.nv21,
-          bytesPerRow: image.width,
+    if (group == ImageFormatGroup.yuv420 && image.planes.length >= 3) {
+      final bytes = yuv420ToNv21(image);
+      return AdaptedImage(
+        image: InputImage.fromBytes(
+          bytes: bytes,
+          metadata: InputImageMetadata(
+            size: size,
+            rotation: rotation,
+            format: InputImageFormat.nv21,
+            bytesPerRow: image.width,
+          ),
         ),
+        bytesLength: bytes.length,
+        bytesExpected: expected,
+        sourceFormat: 'yuv420',
+        converted: true,
+        planeCount: image.planes.length,
+        bytesPerRow: image.planes.first.bytesPerRow,
       );
     }
 
-    if (image.format.group == ImageFormatGroup.bgra8888 &&
-        image.planes.length == 1) {
+    if (group == ImageFormatGroup.bgra8888 && image.planes.length == 1) {
       final plane = image.planes.first;
-      return InputImage.fromBytes(
-        bytes: plane.bytes,
-        metadata: InputImageMetadata(
-          size: size,
-          rotation: rotation,
-          format: InputImageFormat.bgra8888,
-          bytesPerRow: plane.bytesPerRow,
+      return AdaptedImage(
+        image: InputImage.fromBytes(
+          bytes: plane.bytes,
+          metadata: InputImageMetadata(
+            size: size,
+            rotation: rotation,
+            format: InputImageFormat.bgra8888,
+            bytesPerRow: plane.bytesPerRow,
+          ),
         ),
+        bytesLength: plane.bytes.length,
+        bytesExpected: image.width * image.height * 4,
+        sourceFormat: 'bgra8888',
+        converted: false,
+        planeCount: image.planes.length,
+        bytesPerRow: plane.bytesPerRow,
       );
     }
 
-    return null;
+    throw AdapterFailure(
+      'unsupported ${group.name} with ${image.planes.length} planes',
+    );
   }
 
-  static Uint8List _yuv420ToNv21(CameraImage image) {
+  static Uint8List yuv420ToNv21(CameraImage image) {
     final width = image.width;
     final height = image.height;
     final ySize = width * height;
