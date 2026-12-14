@@ -289,6 +289,7 @@ class CameraSession extends ChangeNotifier {
         transform: transform,
         timestamp: timestamp,
         input: input,
+        faceInterval: tuning.faceDetectionInterval,
       );
       _lastAnalysis = analysis;
       _coachState = _coach.update(
@@ -315,7 +316,11 @@ class CameraSession extends ChangeNotifier {
       metrics.recordAnalysisEnd(
         DateTime.now().difference(started).inMicroseconds / 1000.0,
       );
-      _pendingFrames--;
+      // Never below zero: reopening the camera mid-analysis (the automatic
+      // format switch does exactly that) resets the counter underneath this
+      // frame, and decrementing past zero left it permanently off by one, so
+      // the queue-depth reading silently stopped meaning anything.
+      if (_pendingFrames > 0) _pendingFrames--;
       _busy = false;
       notifyListeners();
     }
@@ -342,8 +347,13 @@ class CameraSession extends ChangeNotifier {
       ..write(luma != null && luma.looksBlank ? '[BLANK] ' : ' ')
       ..write('obj=${d.objectMs.toStringAsFixed(1)}ms')
       ..write('(${analysis.objects.length}) ')
-      ..write('face=${d.faceMs.toStringAsFixed(1)}ms')
+      ..write(
+        d.faceReused
+            ? 'face=reused'
+            : 'face=${d.faceMs.toStringAsFixed(1)}ms',
+      )
       ..write('(${analysis.faces.length}) ')
+      ..write('faces=[${analysis.faces.map(_describeBox).join(" ")}] ')
       ..write('subj=${subject == null ? "none" : _describeSubject(subject)} ')
       ..write('roll=${attitude.rollDegrees.toStringAsFixed(1)} ')
       ..write('pit=${attitude.pitchDegrees.toStringAsFixed(1)} ')
@@ -358,6 +368,15 @@ class CameraSession extends ChangeNotifier {
     if (d.faceError != null) {
       log.event('DETECTOR', 'face failed: ${d.faceError}');
     }
+  }
+
+  /// Face boxes in preview space. Logged so front-camera mirroring can be
+  /// checked from the file: a centred face must report a centre near 0.5, and
+  /// a face held to one side must report the same side the user sees.
+  String _describeBox(FaceInfo face) {
+    final b = face.bbox;
+    return '${b.centerX.toStringAsFixed(2)},${b.centerY.toStringAsFixed(2)}'
+        '/${b.width.toStringAsFixed(2)}';
   }
 
   String _describeSubject(Subject subject) {

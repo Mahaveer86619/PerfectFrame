@@ -107,6 +107,7 @@ class AnalysisDiagnostics {
     required this.input,
     required this.objectMs,
     required this.faceMs,
+    this.faceReused = false,
     this.objectError,
     this.faceError,
   });
@@ -120,6 +121,9 @@ class AnalysisDiagnostics {
   final InputDiagnostics input;
   final double objectMs;
   final double faceMs;
+
+  /// True when the previous frame's faces were reused instead of re-detected.
+  final bool faceReused;
   final String? objectError;
   final String? faceError;
 

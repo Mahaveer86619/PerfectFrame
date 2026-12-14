@@ -178,7 +178,67 @@ These were settled while building and need no device.
   dominated by the bundled object and face models. Unbundling would trade size
   for a first-run model download.
 
+## Round 2 (poc-v0.3.0): detection works, Q1 passes, Q2 fails
+
+With R8 disabled, detection ran on every frame: 715 of 732 frames returned at
+least one object, faces were found, and subjects were selected and tracked.
+
+**Q1 — PASS on the back camera.** Boxes landed on the correct subjects across
+four scenes: two people on a sofa (box on one, face box on the other), a dining
+set, a TV unit and a shelf. The thirds rule's direction was checked by hand on
+one frame — subject centre at (0.56, 0.59), nearest intersection (0.667, 0.667),
+`dx` larger than `dy`, tip "Pan right a little" with a right arrow. Correct.
+Front camera still unconfirmed; v0.4.0 logs face-box centres so it can be
+checked from the file rather than by eye.
+
+**The NV21 stride diagnosis was confirmed from the opposite direction.** On the
+three-plane path the HUD reported `bpr=768` for a 720-wide frame — the true Y
+stride. The single-plane NV21 path had reported `bpr=720` while handing over a
+buffer sized for 768. The converter produced exactly 518400 bytes, and the
+automatic switch fired before logging even started.
+
+**Q2 — FAIL, by roughly 3x.**
+
+| | p50 | p95 |
+| --- | --- | --- |
+| object detection | 13-14 ms | 22 ms |
+| face detection | 133-146 ms | 180-182 ms |
+| **total** | **148-162 ms** | **195-198 ms** |
+
+Budget is 60 ms. Object detection is comfortably inside it; **face detection is
+the entire problem**, costing ten times as much. Achieved analysis rate was
+4.4-6.2 fps against a target of 8.
+
+**Q3 — FAIL as measured, but the measurement was partly wrong.** The raw count
+was 121 tip changes in 122 seconds. Most of that is the displayed tip's text
+updating live — "Tilt right 10°" to "Tilt right 11°" — which is deliberate
+behaviour, not churn. Counting by rule identity instead gives ~71 per two
+minutes against a target of 12. Still a clear failure. Two causes:
+
+- **The horizon dead zone was too tight.** Mean |roll| while holding still
+  measured 2.4°, against a 1° dead zone and a 10° saturation point. The rule sat
+  permanently on its own display threshold, appearing and clearing constantly.
+- **Subject confidence was violently unstable**, swinging between 0.07 and 0.81
+  on static scenes. The base detector returns up to five candidates, so the
+  margin between winner and runner-up — and with it confidence — jumps every
+  frame, and that propagates straight into rule priority.
+
+### Fixed in v0.4.0
+
+| Change | Why |
+| --- | --- |
+| Face detection on 1 in N frames (default 2), `minFaceSize` 0.1 → 0.2 | the only way to reach the Q2 budget |
+| Horizon dead zone 1° → 3°, saturation 10° → 12° | 2.4° of hand wander is not a composition error |
+| Subject confidence smoothed with an EMA while the subject persists | stop detector margin noise reaching the coach |
+| Hysteresis expressed in milliseconds, not frames | at 4.4-8 fps a 5-frame hold varied between 0.6s and 1.1s |
+| Thirds and size bands widened; `showThreshold` 0.15 → 0.28 | the coach should point a direction, not withhold approval until a formula is satisfied |
+| Roll folded into the nearest quadrant | a phone held level in landscape reads 90° of roll and demanded a 90° correction |
+| Queue-depth counter no longer underflows | v0.3.0's automatic format switch reopened the camera mid-analysis, leaving the counter permanently negative so the backlog reading was meaningless |
+
 ## Verdict
 
-_Pending device testing._ Record here which of Q1/Q2/Q3 passed, and whether any
-[pivot trigger](poc.md#pivot-triggers) fired.
+Q1 passes on the back camera. Q2 and Q3 both failed on first real measurement
+and have fixes awaiting confirmation. No [pivot trigger](poc.md#pivot-triggers)
+has fired: the Q2 remedy is the documented degradation ladder rather than a
+redesign, and the Q1 risk that justified the PoC turned out to be a non-issue
+next to two problems nobody had listed — R8 and NV21 padding.

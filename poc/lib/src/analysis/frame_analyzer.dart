@@ -34,7 +34,10 @@ class FrameAnalyzer {
           enableLandmarks: true,
           enableContours: false,
           enableClassification: false,
-          minFaceSize: 0.1,
+          // 0.1 made the detector search down to a tenth of the frame width,
+          // costing extra scales on every call. A face that small belongs to a
+          // subject the size rule would reject anyway.
+          minFaceSize: 0.2,
         ),
       );
 
@@ -43,21 +46,37 @@ class FrameAnalyzer {
   final SubjectSelector _subjectSelector = SubjectSelector();
 
   int _frameId = 0;
+  int _framesSinceFaceRun = 1 << 20;
+  List<FaceInfo> _cachedFaces = const [];
 
-  void resetTracking() => _subjectSelector.reset();
+  void resetTracking() {
+    _subjectSelector.reset();
+    _cachedFaces = const [];
+    _framesSinceFaceRun = 1 << 20;
+  }
 
   Future<FrameAnalysis> analyze({
     required InputImage image,
     required CoordinateTransform transform,
     required Duration timestamp,
     required InputDiagnostics input,
+    int faceInterval = 1,
   }) async {
     final started = DateTime.now();
 
     final objectRun = await _run<DetectedObject>(
       () => _objectDetector.processImage(image),
     );
-    final faceRun = await _run<Face>(() => _faceDetector.processImage(image));
+
+    // Face detection measured 133-146ms at p50 against 13-14ms for object
+    // detection, so it alone decides whether the frame budget is met. Faces
+    // move slowly enough that reusing a result for a frame or two is invisible,
+    // and it is the difference between meeting the budget and missing it by 3x.
+    final runFaces = _framesSinceFaceRun >= faceInterval;
+    final faceRun = runFaces
+        ? await _run<Face>(() => _faceDetector.processImage(image))
+        : null;
+    _framesSinceFaceRun = runFaces ? 1 : _framesSinceFaceRun + 1;
 
     final objects = objectRun.results
         .map(
@@ -69,9 +88,12 @@ class FrameAnalyzer {
         )
         .toList(growable: false);
 
-    final faces = faceRun.results
-        .map((f) => _mapFace(f, transform))
-        .toList(growable: false);
+    final faces = faceRun == null
+        ? _cachedFaces
+        : faceRun.results.map((f) => _mapFace(f, transform)).toList(
+            growable: false,
+          );
+    if (faceRun != null) _cachedFaces = faces;
 
     final subject = _subjectSelector.select(objects: objects, faces: faces);
 
@@ -85,9 +107,10 @@ class FrameAnalyzer {
       diagnostics: AnalysisDiagnostics(
         input: input,
         objectMs: objectRun.millis,
-        faceMs: faceRun.millis,
+        faceMs: faceRun?.millis ?? 0,
+        faceReused: faceRun == null,
         objectError: objectRun.error,
-        faceError: faceRun.error,
+        faceError: faceRun?.error,
       ),
     );
   }

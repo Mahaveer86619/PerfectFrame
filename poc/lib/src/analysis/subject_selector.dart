@@ -23,6 +23,7 @@ const double _faceBonus = 0.25;
 const double _stickyBonus = 0.30;
 
 const double _stickyIouThreshold = 0.4;
+const double _confidenceSmoothing = 0.2;
 const double _areaSaturation = 0.25;
 const double _marginNormaliser = 0.15;
 
@@ -34,10 +35,14 @@ const double _marginNormaliser = 0.15;
 /// deliberately large [_stickyBonus].
 class SubjectSelector {
   Subject? _previous;
+  double _smoothedConfidence = 0;
 
   Subject? get previous => _previous;
 
-  void reset() => _previous = null;
+  void reset() {
+    _previous = null;
+    _smoothedConfidence = 0;
+  }
 
   Subject? select({
     required List<DetectionInfo> objects,
@@ -87,12 +92,29 @@ class SubjectSelector {
     final winner = candidates.first;
     final runnerUp = candidates.length > 1 ? candidates[1].score : 0.0;
     final margin = saturate((winner.score - runnerUp) / _marginNormaliser);
+    final rawConfidence = winner.detectorConfidence * margin;
+
+    // The base detector returns up to five candidates, so the gap between the
+    // winner and the runner-up — and with it the confidence — swings hard from
+    // frame to frame. Measured values jumped between 0.07 and 0.81 on a static
+    // scene, which propagated straight into rule priority and churned the
+    // displayed tip. Smoothing while the subject is the same object keeps
+    // confidence meaningful without making it sticky across a real change.
+    final prev = _previous;
+    final continuous = prev != null &&
+        winner.bbox.intersectionOverUnion(prev.bbox) > _stickyIouThreshold;
+    if (continuous) {
+      _smoothedConfidence +=
+          (rawConfidence - _smoothedConfidence) * _confidenceSmoothing;
+    } else {
+      _smoothedConfidence = rawConfidence;
+    }
 
     final subject = Subject(
       bbox: winner.bbox.clamped(),
       label: winner.label,
       face: winner.face,
-      confidence: winner.detectorConfidence * margin,
+      confidence: _smoothedConfidence,
       source: winner.source,
     );
     _previous = subject;

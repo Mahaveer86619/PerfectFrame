@@ -61,17 +61,35 @@ FrameAnalysis analysisWith(NormRect box, {double confidence = 1.0}) =>
 
 void main() {
   group('entry hysteresis', () {
-    test('stays silent until a tip has held for entryFrames', () {
+    test('stays silent until a tip has held for entryHoldMs', () {
       final replay = _Replay();
-      final attitude = tilted(12);
+      final attitude = tilted(20);
 
+      // 400ms is inside the 600ms hold, so nothing should be shown yet.
       for (var i = 0; i < 4; i++) {
-        final state = replay.step(attitude: attitude);
-        expect(state.tip, isNull, reason: 'frame $i should still be silent');
+        final state = replay.step(attitude: attitude, advanceMs: 100);
+        expect(state.tip, isNull, reason: 'at ${(i + 1) * 100}ms');
       }
-      final state = replay.step(attitude: attitude);
+      final state = replay.step(attitude: attitude, advanceMs: 300);
       expect(state.tip, isNotNull);
       expect(state.tip!.id, RuleId.horizonLevel);
+    });
+
+    test('the hold is a duration, so it does not depend on frame rate', () {
+      // The same 900ms of a steady violation, delivered at 4fps and at 12fps.
+      for (final interval in [250, 83]) {
+        final replay = _Replay();
+        var elapsed = 0;
+        while (elapsed < 900) {
+          replay.step(attitude: tilted(20), advanceMs: interval);
+          elapsed += interval;
+        }
+        expect(
+          replay.engine.displayedTip,
+          isNotNull,
+          reason: 'should have shown a tip at ${1000 ~/ interval}fps',
+        );
+      }
     });
 
     test('a violation that does not persist is never shown', () {
@@ -103,8 +121,8 @@ void main() {
 
     test('post-satisfy gap keeps the next tip from chaining immediately', () {
       final tuning = CoachEngine().tuning
-        ..entryFrames = 2
-        ..exitFrames = 2
+        ..entryHoldMs = 250
+        ..exitHoldMs = 250
         ..postSatisfyGapMs = 1000;
       final replay = _Replay(engine: CoachEngine(tuning: tuning));
 

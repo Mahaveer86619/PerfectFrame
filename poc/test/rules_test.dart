@@ -25,6 +25,48 @@ void main() {
       expect(horizonLevelRule(attitude(roll: 0.5)).severity, 0);
     });
 
+    test('tolerates the wander of a steady hand', () {
+      // Measured mean |roll| while holding still was 2.4 degrees. If that
+      // reads as a violation the coach is never quiet.
+      for (final roll in [-2.5, -1.5, 0.0, 1.5, 2.5]) {
+        expect(
+          horizonLevelRule(attitude(roll: roll)).severity,
+          0,
+          reason: '$roll degrees should read as level',
+        );
+      }
+    });
+
+    test('a phone held level in landscape is level', () {
+      // Roll is measured against portrait, so landscape reads +/-90. Demanding
+      // a 90 degree correction for a level landscape shot is nonsense.
+      for (final roll in [90.0, -90.0, 180.0, -180.0]) {
+        expect(
+          horizonLevelRule(attitude(roll: roll)).severity,
+          0,
+          reason: 'roll $roll is square',
+        );
+      }
+    });
+
+    test('tilt within landscape is corrected the same way as in portrait', () {
+      final portrait = horizonLevelRule(attitude(roll: 8));
+      final landscape = horizonLevelRule(attitude(roll: 98));
+      expect(landscape.tip, portrait.tip);
+      expect(landscape.fix, portrait.fix);
+    });
+
+    test('horizonErrorDegrees folds into the nearest quadrant', () {
+      expect(horizonErrorDegrees(0), closeTo(0, 1e-9));
+      expect(horizonErrorDegrees(8), closeTo(8, 1e-9));
+      expect(horizonErrorDegrees(90), closeTo(0, 1e-9));
+      expect(horizonErrorDegrees(98), closeTo(8, 1e-9));
+      expect(horizonErrorDegrees(-92), closeTo(-2, 1e-9));
+      for (final r in [-200.0, -91.0, -5.0, 5.0, 91.0, 200.0]) {
+        expect(horizonErrorDegrees(r).abs(), lessThanOrEqualTo(45.0));
+      }
+    });
+
     test('positive roll means the top tilted left, so correct to the right', () {
       // Derived from roll = atan2(ax, ay): positive is counter-clockwise, which
       // puts the top of the phone to the left, so the fix is clockwise.
@@ -128,6 +170,41 @@ void main() {
         subjectAt(const NormRect(0.25, 0.25, 0.75, 0.75)),
       );
       expect(verdict.severity, 0);
+    });
+
+    test('accepts the range of sizes a reasonable photo actually has', () {
+      // The coach guides toward a better frame; it does not hold out for one
+      // particular size. Anything from a small subject in a wide scene to a
+      // tight portrait should pass without comment.
+      for (final side in [0.30, 0.45, 0.60, 0.75, 0.83]) {
+        final half = side / 2;
+        final verdict = subjectSizeRule(
+          subjectAt(NormRect(0.5 - half, 0.5 - half, 0.5 + half, 0.5 + half)),
+        );
+        expect(
+          verdict.severity,
+          0,
+          reason: 'a subject covering ${(side * side * 100).round()}% '
+              'of the frame should be fine',
+        );
+      }
+    });
+  });
+
+  group('tolerance', () {
+    test('a subject near a third is not nagged about', () {
+      // Roughly a tenth of the frame away from the intersection: visibly fine.
+      final verdict = thirdsRule(
+        subjectAt(const NormRect(0.30, 0.30, 0.46, 0.46)),
+      );
+      expect(verdict.severity, 0);
+    });
+
+    test('a badly placed subject is still called out', () {
+      final verdict = thirdsRule(
+        subjectAt(const NormRect(0.86, 0.04, 0.98, 0.16)),
+      );
+      expect(verdict.severity, greaterThan(0.5));
     });
   });
 

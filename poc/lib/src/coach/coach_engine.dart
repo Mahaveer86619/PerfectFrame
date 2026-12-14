@@ -42,11 +42,11 @@ class CoachEngine {
   Duration _gapUntil = Duration.zero;
 
   RuleId? _streakId;
-  int _streakCount = 0;
-  int _satisfiedCount = 0;
+  Duration? _streakSince;
+  Duration? _satisfiedSince;
 
   RuleId? _swapId;
-  int _swapCount = 0;
+  Duration? _swapSince;
 
   NormRect? _lastSubjectBox;
 
@@ -60,10 +60,10 @@ class CoachEngine {
     _displayedSince = Duration.zero;
     _gapUntil = Duration.zero;
     _streakId = null;
-    _streakCount = 0;
-    _satisfiedCount = 0;
+    _streakSince = null;
+    _satisfiedSince = null;
     _swapId = null;
-    _swapCount = 0;
+    _swapSince = null;
     _lastSubjectBox = null;
     _smoothedScore = 0;
     _scoreSeeded = false;
@@ -105,41 +105,43 @@ class CoachEngine {
           : current.severity * current.confidence;
 
       if (effective < tuning.satisfiedThreshold) {
-        _satisfiedCount++;
+        _satisfiedSince ??= now;
       } else {
-        _satisfiedCount = 0;
+        _satisfiedSince = null;
       }
 
-      if (_satisfiedCount >= tuning.exitFrames) {
+      final satisfiedSince = _satisfiedSince;
+      if (satisfiedSince != null &&
+          now - satisfiedSince >=
+              Duration(milliseconds: tuning.exitHoldMs)) {
         justSatisfied = true;
         _displayed = null;
-        _satisfiedCount = 0;
+        _satisfiedSince = null;
         _swapId = null;
-        _swapCount = 0;
+        _swapSince = null;
         _streakId = null;
-        _streakCount = 0;
+        _streakSince = null;
         _gapUntil = now + Duration(milliseconds: tuning.postSatisfyGapMs);
       } else {
         _considerSwap(candidate, current, now);
       }
     } else if (now >= _gapUntil) {
       if (candidate != null) {
-        if (_streakId == candidate.id) {
-          _streakCount++;
-        } else {
+        if (_streakId != candidate.id) {
           _streakId = candidate.id;
-          _streakCount = 1;
+          _streakSince = now;
         }
-        if (_streakCount >= tuning.entryFrames) {
+        final since = _streakSince ?? now;
+        if (now - since >= Duration(milliseconds: tuning.entryHoldMs)) {
           _displayed = candidate;
           _displayedSince = now;
-          _satisfiedCount = 0;
+          _satisfiedSince = null;
           _streakId = null;
-          _streakCount = 0;
+          _streakSince = null;
         }
       } else {
         _streakId = null;
-        _streakCount = 0;
+        _streakSince = null;
       }
     }
 
@@ -165,12 +167,12 @@ class CoachEngine {
     final displayed = _displayed;
     if (displayed == null || candidate == null) {
       _swapId = null;
-      _swapCount = 0;
+      _swapSince = null;
       return;
     }
     if (candidate.id == displayed.id) {
       _swapId = null;
-      _swapCount = 0;
+      _swapSince = null;
       return;
     }
     if (now - _displayedSince < Duration(milliseconds: tuning.minDwellMs)) {
@@ -180,22 +182,21 @@ class CoachEngine {
     final currentPriority = current?.priority ?? 0;
     if (candidate.priority <= currentPriority * tuning.swapMargin) {
       _swapId = null;
-      _swapCount = 0;
+      _swapSince = null;
       return;
     }
 
-    if (_swapId == candidate.id) {
-      _swapCount++;
-    } else {
+    if (_swapId != candidate.id) {
       _swapId = candidate.id;
-      _swapCount = 1;
+      _swapSince = now;
     }
-    if (_swapCount >= tuning.entryFrames) {
+    if (now - (_swapSince ?? now) >=
+        Duration(milliseconds: tuning.entryHoldMs)) {
       _displayed = candidate;
       _displayedSince = now;
-      _satisfiedCount = 0;
+      _satisfiedSince = null;
       _swapId = null;
-      _swapCount = 0;
+      _swapSince = null;
     }
   }
 
@@ -219,10 +220,10 @@ class CoachEngine {
   void _clearHysteresis() {
     _displayed = null;
     _streakId = null;
-    _streakCount = 0;
-    _satisfiedCount = 0;
+    _streakSince = null;
+    _satisfiedSince = null;
     _swapId = null;
-    _swapCount = 0;
+    _swapSince = null;
   }
 
   RuleVerdict? _currentVerdictFor(RuleId id, List<RuleVerdict> verdicts) {
